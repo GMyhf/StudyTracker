@@ -13,6 +13,7 @@ MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_PIXELS = 30_000_000
 MAX_PDF_PAGES = 20
 _engine = None
+_line_engine = None
 _engine_lock = threading.Lock()
 
 
@@ -31,6 +32,23 @@ def _get_engine():
                     raise OcrError("OCR 依赖未安装，请先执行 pip install -r requirements.txt") from exc
                 _engine = RapidOCR()
     return _engine
+
+
+def _get_line_engine():
+    global _line_engine
+    if _line_engine is None:
+        with _engine_lock:
+            if _line_engine is None:
+                try:
+                    from rapidocr_onnxruntime import RapidOCR
+                except ImportError as exc:
+                    raise OcrError("OCR 依赖未安装，请先执行 pip install -r requirements.txt") from exc
+                _line_engine = RapidOCR(
+                    use_text_det=False,
+                    use_angle_cls=False,
+                    text_score=0.45,
+                )
+    return _line_engine
 
 
 def recognize_elements(image_bytes: bytes) -> list[dict]:
@@ -63,6 +81,35 @@ def recognize_elements(image_bytes: bytes) -> list[dict]:
             "confidence": float(confidence),
         })
     return elements
+
+
+def recognize_light_text_lines(image: np.ndarray) -> list[str]:
+    if image.size == 0:
+        return []
+    light_text = np.all(image > 175, axis=2)
+    active_rows = np.where(light_text.sum(axis=1) >= 2)[0]
+    bands = []
+    for y in active_rows:
+        if not bands or y > bands[-1][-1] + 3:
+            bands.append([int(y)])
+        else:
+            bands[-1].append(int(y))
+    lines = []
+    engine = _get_line_engine()
+    for band in bands:
+        y1 = max(0, band[0] - 4)
+        y2 = min(image.shape[0], band[-1] + 5)
+        xs = np.where(light_text[y1:y2].any(axis=0))[0]
+        if not len(xs):
+            continue
+        x1 = max(0, int(xs[0]) - 4)
+        x2 = min(image.shape[1], int(xs[-1]) + 5)
+        if y2 - y1 < 8 or x2 - x1 < 3:
+            continue
+        result, _ = engine(image[y1:y2, x1:x2])
+        if result and str(result[0][1]).strip():
+            lines.append(str(result[0][1]).strip())
+    return lines
 
 
 def recognize_text(image_bytes: bytes) -> str:

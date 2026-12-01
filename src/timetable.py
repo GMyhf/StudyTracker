@@ -4,7 +4,7 @@ import io
 import re
 import statistics
 
-from .ocr import OcrError, recognize_elements
+from .ocr import OcrError, recognize_elements, recognize_light_text_lines
 
 WEEKDAYS = {
     "周一": 1, "星期一": 1, "周1": 1,
@@ -81,12 +81,12 @@ def _course_name(value) -> str:
 
 def _merge_name(name: str) -> str:
     compact = re.sub(r"\s+", "", name).replace("（", "(").replace("）", ")")
-    return re.sub(r"\((?:1|I)\)", "(I)", compact, flags=re.IGNORECASE)
+    return re.sub(r"\((?:1|I|一|[-–—])?\)", "", compact, flags=re.IGNORECASE)
 
 
 def _display_name(names: list[str]) -> str:
     for name in names:
-        if re.search(r"[（(]I[）)]", name):
+        if re.search(r"[（(](?:I|一)[）)]", name, flags=re.IGNORECASE):
             return name
     return names[0]
 
@@ -203,8 +203,7 @@ def parse_excel(file_bytes: bytes) -> tuple[list[dict], list[str]]:
     return parse_grid(rows)
 
 
-def parse_image(file_bytes: bytes) -> tuple[list[dict], list[str]]:
-    elements = recognize_elements(file_bytes)
+def _parse_positioned_grid(elements: list[dict]) -> tuple[list[dict], list[str]]:
     headers = [element for element in elements if weekday_number(element["text"])]
     if len(headers) < 2:
         raise ValueError("图片中未识别到完整的星期表头，请使用更清晰的课表或手动添加")
@@ -291,3 +290,176 @@ def parse_image(file_bytes: bytes) -> tuple[list[dict], list[str]]:
     if missing_time:
         warnings.append(f"有 {missing_time} 门课程只识别到节次，请手动补充具体时间。")
     return deduplicated, warnings
+
+
+def _block_course_name(lines: list[str]) -> str:
+    compact = re.sub(r"\s+", "", "".join(lines)).replace("＠", "@")
+    if not compact or "非本周" in compact:
+        return ""
+    compact = compact.split("@", 1)[0]
+    compact = re.sub(r"\d+班$", "", compact)
+    compact = re.sub(r"[(（][-–—][)）]", "（一）", compact)
+    compact = re.sub(r"[(（]一[)）]", "（一）", compact)
+    compact = re.sub(r"[(（][)）]", "", compact)
+    return compact.replace("?", "").replace("？", "").strip()
+
+
+def _parse_clock(text: str) -> str | None:
+    match = re.fullmatch(r"(\d{1,2})\s*[:：]\s*(\d{2})", re.sub(r"\s", "", text))
+    if not match:
+        return None
+    hour, minute = int(match.group(1)), int(match.group(2))
+    if hour > 23 or minute > 59:
+        return ""
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _timeline_rows(
+    elements: list[dict],
+    header_y: float,
+    left_limit: float,
+) -> list[dict]:
+    clocks = []
+    for element in elements:
+        center_x = (element["x"] + element["x2"]) / 2
+        center_y = (element["y"] + element["y2"]) / 2
+        if center_y <= header_y or center_x >= left_limit:
+            continue
+        clock = _parse_clock(element["text"])
+        if clock is not None:
+            clocks.append({**element, "clock": clock})
+    clocks.sort(key=lambda item: item["y"])
+    if len(clocks) < 4 or len(clocks) % 2:
+        raise ValueError("分行时间轴不完整")
+    rows = []
+    for index in range(0, len(clocks), 2):
+        start_element, end_element = clocks[index:index + 2]
+        rows.append({
+            "start": start_element["clock"],
+            "end": end_element["clock"],
+            "start_y": start_element["y"],
+            "end_y2": end_element["y2"],
+        })
+    spacings = [
+        current["start_y"] - previous["start_y"]
+        for previous, current in zip(rows, rows[1:])
+        if current["start_y"] > previous["start_y"]
+    ]
+    if not spacings:
+        raise ValueError("分行时间轴缺少足够的节次")
+    row_spacing = statistics.median(spacings)
+    for row in rows:
+        row["top"] = row["start_y"] - row_spacing * 0.45
+        row["bottom"] = row["end_y2"] + row_spacing * 0.15
+    return rows
+
+
+def _parse_color_blocks(
+    file_bytes: bytes,
+    elements: list[dict],
+) -> tuple[list[dict], list[str]]:
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(file_bytes)) as source:
+        source.load()
+        image = np.asarray(ImageOps.exif_transpose(source).convert("RGB"))
+
+    headers = [element for element in elements if weekday_number(element["text"])]
+    if len(headers) < 2:
+        raise ValueError("未识别到足够的星期表头")
+    header_y = min(element["y"] for element in headers)
+    detected_columns = sorted(({
+        "weekday": weekday_number(element["text"]),
+        "x": (element["x"] + element["x2"]) / 2,
+    } for element in headers), key=lambda item: item["x"])
+    spacings = [
+        current["x"] - previous["x"]
+        for previous, current in zip(detected_columns, detected_columns[1:])
+        if current["x"] > previous["x"]
+    ]
+    if not spacings:
+        raise ValueError("星期表头位置不完整")
+    column_spacing = statistics.median(spacings)
+    anchor = detected_columns[0]
+    columns = []
+    for weekday in range(1, 8):
+        x = anchor["x"] + (weekday - anchor["weekday"]) * column_spacing
+        if 0 <= x < image.shape[1]:
+            columns.append({"weekday": weekday, "x": x})
+
+    left_limit = min(column["x"] for column in columns) - column_spacing * 0.6
+    rows = _timeline_rows(elements, header_y, left_limit)
+    row_spacing = statistics.median([
+        current["start_y"] - previous["start_y"]
+        for previous, current in zip(rows, rows[1:])
+    ])
+    scan_top = max(0, int(min(row["top"] for row in rows)))
+    scan_bottom = min(image.shape[0], int(max(row["bottom"] for row in rows)) + 1)
+    minimum_block_height = max(30, row_spacing * 0.25)
+    courses = []
+
+    for column in columns:
+        x1 = max(0, round(column["x"] - column_spacing / 2 + 3))
+        x2 = min(image.shape[1], round(column["x"] + column_spacing / 2 - 3))
+        if x2 - x1 < 20 or scan_bottom - scan_top < 30:
+            continue
+        strip = image[scan_top:scan_bottom, x1:x2].astype(np.int16)
+        brightest = strip.max(axis=2)
+        colorful = (brightest > 65) & ((brightest - strip.min(axis=2)) > 15)
+        active_rows = np.where(colorful.mean(axis=1) > 0.35)[0]
+        runs = []
+        for y in active_rows:
+            if not runs or y > runs[-1][-1] + 1:
+                runs.append([int(y)])
+            else:
+                runs[-1].append(int(y))
+
+        for run in runs:
+            if len(run) < minimum_block_height:
+                continue
+            y1 = run[0] + scan_top
+            y2 = run[-1] + scan_top + 1
+            lines = recognize_light_text_lines(image[y1:y2, x1:x2])
+            name = _block_course_name(lines)
+            if not name:
+                continue
+            matching_rows = []
+            for row_index, row in enumerate(rows):
+                overlap = min(y2, row["bottom"]) - max(y1, row["top"])
+                row_height = row["bottom"] - row["top"]
+                required = max(6, min(y2 - y1, row_height) * 0.2)
+                if overlap >= required:
+                    matching_rows.append(row_index)
+            if not matching_rows:
+                continue
+            first_row = rows[matching_rows[0]]
+            last_row = rows[matching_rows[-1]]
+            courses.append({
+                "name": name,
+                "weekday": column["weekday"],
+                "start": first_row["start"],
+                "end": last_row["end"],
+                "period_start": matching_rows[0] + 1,
+                "period_end": matching_rows[-1] + 1,
+            })
+
+    if not courses:
+        raise OcrError("未识别到彩色课程块")
+    deduplicated = _group_courses(courses)
+    warnings = ["已按深色彩色课程块和分行时间轴识别，并合并跨节次课程；请逐门核对。"]
+    missing_time = sum(not course["start"] or not course["end"] for course in deduplicated)
+    if missing_time:
+        warnings.append(f"有 {missing_time} 门课程缺少起止时间，请手动补充。")
+    return deduplicated, warnings
+
+
+def parse_image(file_bytes: bytes) -> tuple[list[dict], list[str]]:
+    elements = recognize_elements(file_bytes)
+    try:
+        return _parse_positioned_grid(elements)
+    except (ValueError, OcrError) as grid_error:
+        try:
+            return _parse_color_blocks(file_bytes, elements)
+        except (ValueError, OcrError) as color_error:
+            raise grid_error from color_error
