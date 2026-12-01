@@ -365,7 +365,7 @@ def serve(port: int, data_path: str, planner_path: str) -> None:
     AppHandler.sessions = SessionStore()
     server = HTTPServer(("127.0.0.1", port), AppHandler)
     actual_port = server.server_address[1]
-    print(f"数学错题与周计划已启动：http://127.0.0.1:{actual_port}")
+    print(f"错题计划助手已启动：http://127.0.0.1:{actual_port}")
     print("按 Ctrl+C 停止程序")
     try:
         server.serve_forever()
