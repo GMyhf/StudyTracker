@@ -46,7 +46,7 @@ class AppHandler(BaseHTTPRequestHandler):
             cookie.load(self.headers.get("Cookie", ""))
         except CookieError:
             return None
-        token = cookie.get("math_session")
+        token = cookie.get("mistakeplanner_session")
         return token.value if token else None
 
     def _current_user(self) -> dict | None:
@@ -62,7 +62,7 @@ class AppHandler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _session_cookie(token: str, max_age: int = SESSION_SECONDS) -> str:
-        return f"math_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
+        return f"mistakeplanner_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
 
     def do_GET(self) -> None:
         try:
