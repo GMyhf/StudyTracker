@@ -97,6 +97,22 @@ class PlannerStore:
         self._save(data)
         return copied
 
+    def prune_mistake_links(self, valid_mistake_ids: set[int]) -> int:
+        """移除任务中指向已删除错题的关联，返回被移除的关联数。
+
+        错题编号按“当前最大编号 + 1”分配，删除最新一道题后编号会被复用；
+        若不及时清理，旧任务会悄悄关联到新录入的另一道题。
+        """
+        data = self._load()
+        removed = 0
+        for plan in data["plans"]:
+            kept = [item for item in plan.get("mistake_ids", []) if item in valid_mistake_ids]
+            removed += len(plan.get("mistake_ids", [])) - len(kept)
+            plan["mistake_ids"] = kept
+        if removed:
+            self._save(data)
+        return removed
+
     def settings(self) -> dict:
         return self._load()["settings"]
 

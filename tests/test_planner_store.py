@@ -142,6 +142,30 @@ class PlannerStoreTests(unittest.TestCase):
         self.assertEqual(copied[0]["mistake_ids"], [])
         self.assertEqual(copied[0]["problem"], "题目")
 
+    def test_prune_removes_links_to_deleted_mistakes(self):
+        plan = self.plan()
+        plan["mistake_ids"] = [1, 2, 3]
+        self.store.replace_generated_plans([plan], date(2026, 11, 30))
+        self.assertEqual(self.store.prune_mistake_links({1, 3}), 1)
+        self.assertEqual(self.store.plans()[0]["mistake_ids"], [1, 3])
+        self.assertEqual(self.store.prune_mistake_links({1, 3}), 0)
+
+    def test_reused_mistake_id_is_not_linked_after_delete(self):
+        from src.storage import MistakeStore
+
+        mistakes = MistakeStore(Path(self.temporary.name) / "mistakes.json")
+        mistakes.add("题A", "线性代数", "", "", date(2026, 11, 30))
+        old = mistakes.add("题B", "数学分析", "", "", date(2026, 11, 30))
+        self.store.create_plan({
+            "date": "2026-11-30", "start": "14:00", "end": "15:00",
+            "problem": "复习题B", "mistake_ids": [old.id],
+        })
+        mistakes.delete(old.id)
+        self.store.prune_mistake_links({item.id for item in mistakes.list()})
+        new = mistakes.add("无关的新题", "大学英语", "", "", date(2026, 11, 30))
+        self.assertEqual(new.id, old.id)
+        self.assertEqual(self.store.plans()[0]["mistake_ids"], [])
+
     def test_legacy_single_mistake_link_is_migrated(self):
         item = self.store.create_plan({
             "date": "2026-11-30", "start": "14:00", "end": "15:00",

@@ -88,7 +88,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 anchor_text = parse_qs(parsed.query).get("week", [today.isoformat()])[0]
                 start = week_start(date.fromisoformat(anchor_text))
                 mistake_items = self.store.list()
-                self.planner.ensure_week_copy(today, {item.id for item in mistake_items})
+                valid_ids = {item.id for item in mistake_items}
+                self.planner.prune_mistake_links(valid_ids)
+                self.planner.ensure_week_copy(today, valid_ids)
                 courses = self.planner.courses()
                 plans = self.planner.plans(start)
                 settings = self.planner.settings()
@@ -260,6 +262,7 @@ class AppHandler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/mistakes/(\d+)", path)
             if match:
                 self.store.delete(int(match.group(1)))
+                self.planner.prune_mistake_links({item.id for item in self.store.list()})
                 self._json(200, {"ok": True})
                 return
             match = re.fullmatch(r"/api/(courses|plans)/(\d+)", path)
