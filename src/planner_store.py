@@ -64,6 +64,24 @@ class PlannerStore:
             plans = [plan for plan in plans if plan["date"] in dates]
         return sorted(plans, key=lambda item: (item["date"], item["start"], item["id"]))
 
+    def clear_week_plans(self, start_day: date, today: date | None = None) -> int:
+        week = week_start(start_day)
+        dates = {day.isoformat() for day in week_dates(week)}
+        data = self._load()
+        kept = [plan for plan in data["plans"] if plan["date"] not in dates]
+        removed = len(data["plans"]) - len(kept)
+        data["plans"] = kept
+        current_key = week.isoformat()
+        should_mark = (
+            today is not None and week == week_start(today)
+            and current_key not in data["copied_weeks"]
+        )
+        if should_mark:
+            data["copied_weeks"].append(current_key)
+        if removed or should_mark:
+            self._save(data)
+        return removed
+
     def ensure_week_copy(self, today: date, valid_mistake_ids: set[int] | None = None) -> list[dict]:
         current = week_start(today)
         current_key = current.isoformat()

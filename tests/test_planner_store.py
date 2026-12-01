@@ -161,6 +161,19 @@ class PlannerStoreTests(unittest.TestCase):
         self.store.delete_plan(copied[0]["id"])
         self.assertEqual(self.store.ensure_week_copy(date(2026, 12, 9), {1}), [])
 
+    def test_clear_week_preserves_courses_other_weeks_and_copy_marker(self):
+        self.store.add_courses([self.course()])
+        previous = self.plan()
+        previous["date"] = "2026-11-23"
+        current = self.plan()
+        current["date"] = "2026-11-30"
+        self.store.replace_generated_plans([previous], date(2026, 11, 23))
+        self.store.replace_generated_plans([current], date(2026, 11, 30))
+        self.assertEqual(self.store.clear_week_plans(date(2026, 11, 30), today=date(2026, 12, 1)), 1)
+        self.assertEqual([plan["date"] for plan in self.store.plans()], ["2026-11-23"])
+        self.assertEqual(len(self.store.courses()), 1)
+        self.assertEqual(self.store.ensure_week_copy(date(2026, 12, 1), set()), [])
+
     def test_week_copy_filters_multiple_mistake_links(self):
         plan = self.plan()
         plan["mistake_ids"] = [1, 2]

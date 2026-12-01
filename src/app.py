@@ -186,6 +186,15 @@ class AppHandler(BaseHTTPRequestHandler):
                 item = self.planner.create_plan(data, now=datetime.now())
                 self._json(201, {"item": item})
                 return
+            if path == "/api/planner/clear":
+                data = self._read_json()
+                start_text = data.get("week_start", date.today().isoformat())
+                if not isinstance(start_text, str):
+                    raise ValueError("周起始日期格式无效")
+                start = week_start(date.fromisoformat(start_text))
+                count = self.planner.clear_week_plans(start, today=date.today())
+                self._json(200, {"count": count})
+                return
             if path == "/api/planner/generate":
                 data = self._read_json()
                 subjects = data.get("subjects", [])

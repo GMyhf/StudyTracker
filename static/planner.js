@@ -786,6 +786,24 @@ $("#add-week-task").addEventListener("click", () => {
   showTaskEditor().catch((error) => showToast(error.message));
 });
 
+$("#clear-week-plans").addEventListener("click", async () => {
+  const label = $("#week-label").textContent;
+  if (!window.confirm(`确定清空 ${label} 的全部复习任务吗？固定课程、错题和其他周数据会保留。`)) return;
+  const button = $("#clear-week-plans");
+  button.disabled = true;
+  try {
+    const data = await api("/api/planner/clear", jsonOptions("POST", {
+      week_start: dateText(visibleWeekStart),
+    }));
+    showToast(data.count ? `已清空 ${data.count} 项本周任务` : "这一周没有可清空的复习任务");
+    await loadPlanner();
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
 $("#export-task-mistakes").addEventListener("click", exportSelectedTaskMistakes);
 
 $("#cancel-task-edit").addEventListener("click", () => {

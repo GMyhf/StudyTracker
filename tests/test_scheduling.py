@@ -14,7 +14,7 @@ class SchedulingTests(unittest.TestCase):
         plans = [{"date": "2026-11-30", "start": "18:00", "end": "19:00"}]
         slots = free_intervals(date(2026, 11, 30), self.courses, plans, self.settings)
         self.assertEqual([(slot["start"], slot["end"]) for slot in slots], [
-            ("08:00", "10:00"), ("12:00", "18:00"), ("19:00", "22:00"),
+            ("08:00", "10:00"), ("13:30", "18:00"), ("19:00", "22:00"),
         ])
 
     def test_subjects_get_custom_tasks_without_mistakes(self):
@@ -33,8 +33,10 @@ class SchedulingTests(unittest.TestCase):
             self.courses, [], self.settings, ["数学分析"], date(2026, 11, 30),
             subject_minutes={"数学分析": 60}, subject_blocks={"数学分析": 3},
         )
-        self.assertEqual([(plan["start"], plan["end"]) for plan in plans], [
-            ("08:00", "08:20"), ("08:30", "08:50"), ("09:00", "09:20"),
+        self.assertEqual([(plan["date"], plan["start"], plan["end"]) for plan in plans], [
+            ("2026-11-30", "08:00", "08:20"),
+            ("2026-12-01", "08:00", "08:20"),
+            ("2026-12-02", "08:00", "08:20"),
         ])
         self.assertEqual(sum(
             int(plan["end"][3:]) - int(plan["start"][3:]) for plan in plans
@@ -51,12 +53,15 @@ class SchedulingTests(unittest.TestCase):
         ])
 
     def test_blocks_prefer_separate_intervals_and_leave_course_buffer(self):
+        occupied = [{
+            "date": day, "start": "08:00", "end": "22:00", "course": "其他",
+        } for day in ("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06")]
         plans = generate_weekly_plans(
-            self.courses, [], self.settings, ["数学分析"], date(2026, 11, 30),
+            self.courses, occupied, self.settings, ["数学分析"], date(2026, 11, 30),
             subject_minutes={"数学分析": 60}, subject_blocks={"数学分析": 2},
         )
         self.assertEqual([(plan["start"], plan["end"]) for plan in plans], [
-            ("08:00", "08:30"), ("12:10", "12:40"),
+            ("08:00", "08:30"), ("13:30", "14:00"),
         ])
 
     def test_split_parts_can_be_reordered_to_fit_fragmented_intervals(self):
@@ -66,8 +71,11 @@ class SchedulingTests(unittest.TestCase):
             {"id": 2, "name": "占用", "weekday": 1, "start": "08:37", "end": "08:40"},
             {"id": 3, "name": "占用", "weekday": 1, "start": "08:57", "end": "09:00"},
         ]
+        occupied = [{
+            "date": day, "start": "08:00", "end": "22:00", "course": "其他",
+        } for day in ("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06")]
         plans = generate_weekly_plans(
-            courses, [], settings, ["数学分析"], date(2026, 11, 30),
+            courses, occupied, settings, ["数学分析"], date(2026, 11, 30),
             subject_minutes={"数学分析": 50}, subject_blocks={"数学分析": 3},
         )
         self.assertEqual([(plan["start"], plan["end"]) for plan in plans], [

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime
-from itertools import permutations
+from itertools import combinations, permutations
 
 from .scheduler import week_dates
 
@@ -40,7 +40,7 @@ def free_intervals(
 ) -> list[dict]:
     start = time_to_minutes(settings["day_start"])
     end = time_to_minutes(settings["day_end"])
-    busy = []
+    busy = [(12 * 60, 13 * 60 + 30)]
     for course in courses:
         if course["weekday"] == day.isoweekday():
             busy.append((
@@ -175,6 +175,68 @@ def _candidate_plans(
     ]
 
 
+def _day_load(day_text: str, occupied: list[dict]) -> tuple[int, int]:
+    plans = [plan for plan in occupied if plan["date"] == day_text]
+    return len(plans), sum(
+        time_to_minutes(plan["end"]) - time_to_minutes(plan["start"])
+        for plan in plans
+    )
+
+
+def _distributed_plans(
+    days: list[date],
+    subject: str,
+    parts: list[int],
+    courses: list[dict],
+    occupied: list[dict],
+    settings: dict,
+    now: datetime | None,
+) -> list[dict]:
+    available = [
+        (index, day) for index, day in enumerate(days)
+        if not (now and day < now.date())
+        and not any(
+            course["name"] == subject and course["weekday"] == day.isoweekday()
+            for course in courses
+        )
+    ]
+    if len(parts) < 2 or len(available) < len(parts):
+        return []
+
+    options = {}
+    for day_index, day in available:
+        for part in set(parts):
+            plans = _candidate_plans(day, subject, [part], courses, occupied, settings, now)
+            options[(day_index, part)] = plans[0] if plans else None
+
+    candidates = []
+    day_indexes = [index for index, _ in available]
+    for selected_days in combinations(day_indexes, len(parts)):
+        loads = [_day_load(days[index].isoformat(), occupied) for index in selected_days]
+        total_tasks = sum(item[0] for item in loads)
+        total_minutes = sum(item[1] for item in loads)
+        for ordered_parts in dict.fromkeys(permutations(parts)):
+            selected = []
+            for day_index, part in zip(selected_days, ordered_parts):
+                plan = options[(day_index, part)]
+                if plan is None:
+                    break
+                selected.append(dict(plan))
+            if len(selected) != len(parts):
+                continue
+            starts = sum(time_to_minutes(plan["start"]) for plan in selected)
+            score = (total_tasks, total_minutes, starts, selected_days, ordered_parts)
+            candidates.append((score, selected))
+    if not candidates:
+        return []
+    _, selected = min(candidates, key=lambda candidate: candidate[0])
+    for index, plan in enumerate(selected):
+        plan["problem"] = (
+            f"自主复习（第 {index + 1}/{len(parts)} 块，点击任务可修改内容或关联错题）"
+        )
+    return selected
+
+
 def generate_weekly_plans(
     courses: list[dict],
     existing_plans: list[dict],
@@ -200,28 +262,33 @@ def generate_weekly_plans(
         base_total = durations.get(subject, settings["session_minutes"])
         if base_total < blocks * 10:
             raise ValueError(f"{subject}拆分后的每个时间块至少需要 10 分钟")
-        candidates = []
-        for day_index, day in enumerate(days):
-            if now and day < now.date():
+        selected = _distributed_plans(
+            days,
+            subject,
+            _split_duration(base_total, blocks),
+            courses,
+            occupied,
+            settings,
+            now,
+        ) if blocks > 1 else []
+        if not selected:
+            candidates = []
+            for day_index, day in enumerate(days):
+                if now and day < now.date():
+                    continue
+                total = _duration_for(day, subject, base_total, courses)
+                if total < blocks * 10:
+                    continue
+                parts = _split_duration(total, blocks)
+                plans = _candidate_plans(day, subject, parts, courses, occupied, settings, now)
+                if not plans:
+                    continue
+                day_tasks, day_load = _day_load(day.isoformat(), occupied)
+                score = (day_tasks, day_load, time_to_minutes(plans[0]["start"]), day_index)
+                candidates.append((score, plans))
+            if not candidates:
                 continue
-            total = _duration_for(day, subject, base_total, courses)
-            if total < blocks * 10:
-                continue
-            parts = _split_duration(total, blocks)
-            plans = _candidate_plans(day, subject, parts, courses, occupied, settings, now)
-            if not plans:
-                continue
-            day_text = day.isoformat()
-            day_plans = [plan for plan in occupied if plan["date"] == day_text]
-            day_load = sum(
-                time_to_minutes(plan["end"]) - time_to_minutes(plan["start"])
-                for plan in day_plans
-            )
-            score = (len(day_plans), day_load, time_to_minutes(plans[0]["start"]), day_index)
-            candidates.append((score, plans))
-        if not candidates:
-            continue
-        _, selected = min(candidates, key=lambda candidate: candidate[0])
+            _, selected = min(candidates, key=lambda candidate: candidate[0])
         generated.extend(selected)
         occupied.extend(selected)
     return generated
