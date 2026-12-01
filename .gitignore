@@ -2,8 +2,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-data/*.json
-data/*.tmp
+data/
 /Studytracker.zip
 .DS_Store
 Thumbs.db

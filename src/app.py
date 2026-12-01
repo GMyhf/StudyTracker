@@ -6,10 +6,12 @@ import json
 import logging
 import re
 from datetime import date, datetime
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from .auth import SESSION_SECONDS, AccountStore, AuthenticationError, SessionStore
 from .ocr import MAX_FILE_BYTES, OcrError, recognize_document
 from .planner_store import PlannerStore, is_rest_course
 from .scheduler import week_dates, week_start
@@ -35,6 +37,32 @@ EXCEL_MEDIA_TYPES = {
 class AppHandler(BaseHTTPRequestHandler):
     store: MistakeStore
     planner: PlannerStore
+    accounts: AccountStore
+    sessions: SessionStore
+
+    def _session_token(self) -> str | None:
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return None
+        token = cookie.get("math_session")
+        return token.value if token else None
+
+    def _current_user(self) -> dict | None:
+        user_id = self.sessions.user_id(self._session_token())
+        return self.accounts.get(user_id)
+
+    def _require_user(self) -> dict:
+        user = self._current_user()
+        if user is None:
+            raise AuthenticationError("请先登录")
+        self.store, self.planner = self.accounts.stores(user["id"])
+        return user
+
+    @staticmethod
+    def _session_cookie(token: str, max_age: int = SESSION_SECONDS) -> str:
+        return f"math_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={max_age}"
 
     def do_GET(self) -> None:
         try:
@@ -42,7 +70,11 @@ class AppHandler(BaseHTTPRequestHandler):
             if parsed.path == "/api/health":
                 self._json(200, {"ok": True})
                 return
+            if parsed.path == "/api/auth/status":
+                self._json(200, {"user": self._current_user()})
+                return
             if parsed.path == "/api/mistakes":
+                self._require_user()
                 query = parse_qs(parsed.query).get("query", [""])[0]
                 items = self.store.list(query)
                 self._json(200, {
@@ -51,6 +83,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 })
                 return
             if parsed.path == "/api/planner":
+                self._require_user()
                 today = date.today()
                 anchor_text = parse_qs(parsed.query).get("week", [today.isoformat()])[0]
                 start = week_start(date.fromisoformat(anchor_text))
@@ -86,6 +119,23 @@ class AppHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         try:
             path = urlsplit(self.path).path
+            if path == "/api/auth/register":
+                data = self._read_json()
+                user = self.accounts.register(data.get("username", ""), data.get("password", ""))
+                token = self.sessions.create(user["id"])
+                self._json(201, {"user": user}, self._session_cookie(token))
+                return
+            if path == "/api/auth/login":
+                data = self._read_json()
+                user = self.accounts.authenticate(data.get("username", ""), data.get("password", ""))
+                token = self.sessions.create(user["id"])
+                self._json(200, {"user": user}, self._session_cookie(token))
+                return
+            if path == "/api/auth/logout":
+                self.sessions.delete(self._session_token())
+                self._json(200, {"ok": True}, self._session_cookie("", 0))
+                return
+            self._require_user()
             if path == "/api/ocr":
                 data = self._read_json()
                 content, media_type = self._decode_file(data.get("file", data.get("image")))
@@ -174,6 +224,7 @@ class AppHandler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:
         try:
             path = urlsplit(self.path).path
+            self._require_user()
             data = self._read_json()
             if path == "/api/planner/settings":
                 self._json(200, {"settings": self.planner.update_settings(data)})
@@ -205,6 +256,7 @@ class AppHandler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         try:
             path = urlsplit(self.path).path
+            self._require_user()
             match = re.fullmatch(r"/api/mistakes/(\d+)", path)
             if match:
                 self.store.delete(int(match.group(1)))
@@ -277,17 +329,21 @@ class AppHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
-    def _json(self, status: int, data: dict) -> None:
+    def _json(self, status: int, data: dict, session_cookie: str | None = None) -> None:
         content = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
+        if session_cookie is not None:
+            self.send_header("Set-Cookie", session_cookie)
         self.end_headers()
         self.wfile.write(content)
 
     def _handle_error(self, exc: Exception) -> None:
-        if isinstance(exc, KeyError):
+        if isinstance(exc, AuthenticationError):
+            status, message = 401, str(exc)
+        elif isinstance(exc, KeyError):
             status, message = 404, str(exc.args[0]) if exc.args else "记录不存在"
         elif isinstance(exc, (ValueError, OcrError)):
             status, message = 400, str(exc)
@@ -298,11 +354,18 @@ class AppHandler(BaseHTTPRequestHandler):
 
 
 def serve(port: int, data_path: str, planner_path: str) -> None:
-    AppHandler.store = MistakeStore(data_path)
-    AppHandler.planner = PlannerStore(planner_path)
+    data_file = Path(data_path)
+    planner_file = Path(planner_path)
+    AppHandler.accounts = AccountStore(
+        data_file.parent / "accounts.json",
+        data_file.parent / "users",
+        data_file,
+        planner_file,
+    )
+    AppHandler.sessions = SessionStore()
     server = HTTPServer(("127.0.0.1", port), AppHandler)
     actual_port = server.server_address[1]
-    print(f"数学错题本已启动：http://127.0.0.1:{actual_port}")
+    print(f"数学错题与周计划已启动：http://127.0.0.1:{actual_port}")
     print("按 Ctrl+C 停止程序")
     try:
         server.serve_forever()

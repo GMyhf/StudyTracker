@@ -822,5 +822,3 @@ $("#delete-week-task").addEventListener("click", async () => {
     showToast(error.message);
   }
 });
-
-refreshSubjects().catch((error) => showToast(error.message));

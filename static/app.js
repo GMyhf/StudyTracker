@@ -6,6 +6,7 @@ let toastTimer;
 async function api(path, options = {}) {
   const response = await fetch(path, options);
   const data = await response.json();
+  if (response.status === 401) showAuth("登录状态已失效，请重新登录。");
   if (!response.ok) throw new Error(data.error || "操作失败");
   return data;
 }
@@ -16,6 +17,45 @@ function jsonOptions(method, data) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
   };
+}
+
+function showAuth(message = "不同账号的错题、课表和每周任务分别保存。") {
+  $("#app-shell").hidden = true;
+  $("#auth-screen").hidden = false;
+  $("#current-user").textContent = "";
+  $("#auth-status").textContent = message;
+}
+
+function selectAuthForm(mode) {
+  const login = mode === "login";
+  $("#login-form").hidden = !login;
+  $("#register-form").hidden = login;
+  $("#show-login").classList.toggle("active", login);
+  $("#show-register").classList.toggle("active", !login);
+  $("#show-login").setAttribute("aria-selected", String(login));
+  $("#show-register").setAttribute("aria-selected", String(!login));
+  $("#auth-status").textContent = login
+    ? "不同账号的错题、课表和每周任务分别保存。"
+    : "第一个注册账号将继承本机现有数据，后续账号从空数据开始。";
+}
+
+async function initializeApp() {
+  try {
+    const data = await api("/api/auth/status");
+    if (!data.user) {
+      showAuth();
+      return;
+    }
+    $("#current-user").textContent = `当前账号：${data.user.username}`;
+    $("#auth-screen").hidden = true;
+    $("#app-shell").hidden = false;
+    await Promise.all([
+      loadLibrary(),
+      refreshSubjects().catch((error) => showToast(error.message)),
+    ]);
+  } catch (error) {
+    showAuth("无法读取登录状态，请确认本地程序已经启动。");
+  }
 }
 
 function showToast(message) {
@@ -383,6 +423,54 @@ $("#batch-form").addEventListener("submit", async (event) => {
   }
 });
 
+$("#show-login").addEventListener("click", () => selectAuthForm("login"));
+$("#show-register").addEventListener("click", () => selectAuthForm("register"));
+
+async function submitAuthForm(form, path, record) {
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  try {
+    await api(path, jsonOptions("POST", record));
+    window.location.reload();
+  } catch (error) {
+    $("#auth-status").textContent = error.message;
+    button.disabled = false;
+  }
+}
+
+$("#login-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  submitAuthForm(event.target, "/api/auth/login", {
+    username: $("#login-username").value,
+    password: $("#login-password").value,
+  });
+});
+
+$("#register-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const password = $("#register-password").value;
+  if (password !== $("#register-confirm").value) {
+    $("#auth-status").textContent = "两次输入的密码不一致";
+    return;
+  }
+  submitAuthForm(event.target, "/api/auth/register", {
+    username: $("#register-username").value,
+    password,
+  });
+});
+
+$("#logout-button").addEventListener("click", async () => {
+  const button = $("#logout-button");
+  button.disabled = true;
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+    window.location.reload();
+  } catch (error) {
+    showToast(error.message);
+    button.disabled = false;
+  }
+});
+
 $("#search-form").addEventListener("submit", (event) => {
   event.preventDefault();
   loadLibrary();
@@ -415,4 +503,6 @@ document.addEventListener("wheel", (event) => {
   input.dispatchEvent(new Event("change", { bubbles: true }));
 }, { passive: false });
 
-loadLibrary().catch((error) => showToast(error.message));
+window.addEventListener("DOMContentLoaded", () => {
+  initializeApp().catch((error) => showToast(error.message));
+});

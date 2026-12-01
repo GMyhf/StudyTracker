@@ -3,19 +3,57 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>数学错题本</title>
+  <title>数学错题与周计划</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <p class="eyebrow">MATH STUDY PLANNER</p>
+      <h1>数学错题与周计划</h1>
+      <p class="auth-intro">识别与整理错题，结合课表安排每周复习。</p>
+      <div class="auth-tabs" aria-label="账号操作">
+        <button id="show-login" class="auth-tab active" type="button" aria-selected="true">登录</button>
+        <button id="show-register" class="auth-tab" type="button" aria-selected="false">注册新账号</button>
+      </div>
+      <form id="login-form" class="auth-form">
+        <label for="login-username">用户名</label>
+        <input id="login-username" type="text" maxlength="24" autocomplete="username" required>
+        <label for="login-password">密码</label>
+        <input id="login-password" type="password" maxlength="128" autocomplete="current-password" required>
+        <button class="button primary full-width" type="submit">登录</button>
+      </form>
+      <form id="register-form" class="auth-form" hidden>
+        <label for="register-username">用户名</label>
+        <input id="register-username" type="text" maxlength="24" autocomplete="username" required>
+        <p class="form-note">1–24 个字符，用户名不区分大小写。</p>
+        <label for="register-password">密码</label>
+        <input id="register-password" type="password" minlength="6" maxlength="128" autocomplete="new-password" required>
+        <label for="register-confirm">确认密码</label>
+        <input id="register-confirm" type="password" minlength="6" maxlength="128" autocomplete="new-password" required>
+        <p class="form-note">密码至少 6 个字符；第一个注册账号将继承本机现有数据。</p>
+        <button class="button primary full-width" type="submit">注册并登录</button>
+      </form>
+      <p id="auth-status" class="status" role="status">不同账号的错题、课表和每周任务分别保存。</p>
+    </div>
+  </section>
+
+  <div id="app-shell" hidden>
   <header class="header">
     <div class="header-inner">
       <div>
-        <p class="eyebrow">MATH REVIEW</p>
-        <h1>数学错题本</h1>
-        <p class="subtitle">识别题目，记录错因，按计划重新作答。</p>
+        <p class="eyebrow">MATH STUDY PLANNER</p>
+        <h1>数学错题与周计划</h1>
+        <p class="subtitle">识别与整理错题，结合课表安排每周复习。</p>
       </div>
-      <p id="summary" class="summary" aria-live="polite">正在读取数据…</p>
+      <div class="header-actions">
+        <p id="summary" class="summary" aria-live="polite">正在读取数据…</p>
+        <div class="account-controls">
+          <span id="current-user"></span>
+          <button id="logout-button" class="logout-button" type="button">退出登录</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -273,7 +311,8 @@
   </main>
 
   <datalist id="subject-options"></datalist>
-  <footer>数据仅保存在本机 JSON 文件中，不会上传题目文件。</footer>
+  <footer>不同用户的数据按账号隔离；程序仅监听本机，不会上传题目文件。</footer>
+  </div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/app.js"></script>
   <script src="/planner.js"></script>
