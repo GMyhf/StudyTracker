@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from src.planner_store import PlannerStore
@@ -50,6 +50,20 @@ class PlannerStoreTests(unittest.TestCase):
         plans = self.store.plans()
         self.assertEqual([plan["mistake_ids"][0] for plan in plans], [2, 3])
         self.assertTrue(plans[0]["adjusted"])
+
+    def test_regeneration_preserves_past_automatic_history(self):
+        past = self.plan()
+        past["date"] = "2026-11-30"
+        future = self.plan()
+        future["date"] = "2026-12-01"
+        self.store.replace_generated_plans([past, future], date(2026, 11, 30))
+        replacement = self.plan()
+        replacement["date"] = "2026-12-02"
+        self.store.replace_generated_plans(
+            [replacement], date(2026, 11, 30), preserve_before=date(2026, 12, 1),
+        )
+        plans = self.store.plans()
+        self.assertEqual([plan["date"] for plan in plans], ["2026-11-30", "2026-12-02"])
 
     def test_manual_adjustment_cannot_conflict_with_course(self):
         self.store.add_courses([self.course()])
@@ -118,6 +132,24 @@ class PlannerStoreTests(unittest.TestCase):
         self.assertEqual(updated["mistake_ids"], [2, 3])
         self.assertEqual(updated["start"], "14:00")
 
+    def test_manual_plan_rejects_past_date_and_time(self):
+        now = datetime(2026, 12, 1, 12, 0)
+        with self.assertRaisesRegex(ValueError, "过去时段"):
+            self.store.create_plan({
+                "date": "2020-01-01", "start": "14:00", "end": "15:00", "problem": "旧任务",
+            }, now=now)
+        with self.assertRaisesRegex(ValueError, "过去时段"):
+            self.store.create_plan({
+                "date": "2026-12-01", "start": "11:00", "end": "11:30", "problem": "已过时",
+            }, now=now)
+        item = self.store.create_plan({
+            "date": "2026-12-01", "start": "13:00", "end": "14:00", "problem": "未来任务",
+        }, now=now)
+        with self.assertRaisesRegex(ValueError, "过去时段"):
+            self.store.update_plan(item["id"], {
+                "date": "2026-12-01", "start": "11:30", "end": "12:30",
+            }, now=now)
+
     def test_next_week_copies_previous_week_only_once(self):
         original = self.store.replace_generated_plans([self.plan()], date(2026, 11, 30))[0]
         copied = self.store.ensure_week_copy(date(2026, 12, 7), {1})
@@ -141,6 +173,30 @@ class PlannerStoreTests(unittest.TestCase):
         copied = self.store.ensure_week_copy(date(2026, 12, 7), set())
         self.assertEqual(copied[0]["mistake_ids"], [])
         self.assertEqual(copied[0]["problem"], "题目")
+
+    def test_prune_removes_links_to_deleted_mistakes(self):
+        plan = self.plan()
+        plan["mistake_ids"] = [1, 2, 3]
+        self.store.replace_generated_plans([plan], date(2026, 11, 30))
+        self.assertEqual(self.store.prune_mistake_links({1, 3}), 1)
+        self.assertEqual(self.store.plans()[0]["mistake_ids"], [1, 3])
+        self.assertEqual(self.store.prune_mistake_links({1, 3}), 0)
+
+    def test_reused_mistake_id_is_not_linked_after_delete(self):
+        from src.storage import MistakeStore
+
+        mistakes = MistakeStore(Path(self.temporary.name) / "mistakes.json")
+        mistakes.add("题A", "线性代数", "", "", date(2026, 11, 30))
+        old = mistakes.add("题B", "数学分析", "", "", date(2026, 11, 30))
+        self.store.create_plan({
+            "date": "2026-11-30", "start": "14:00", "end": "15:00",
+            "problem": "复习题B", "mistake_ids": [old.id],
+        })
+        mistakes.delete(old.id)
+        self.store.prune_mistake_links({item.id for item in mistakes.list()})
+        new = mistakes.add("无关的新题", "大学英语", "", "", date(2026, 11, 30))
+        self.assertEqual(new.id, old.id)
+        self.assertEqual(self.store.plans()[0]["mistake_ids"], [])
 
     def test_legacy_single_mistake_link_is_migrated(self):
         item = self.store.create_plan({

@@ -88,7 +88,9 @@ class AppHandler(BaseHTTPRequestHandler):
                 anchor_text = parse_qs(parsed.query).get("week", [today.isoformat()])[0]
                 start = week_start(date.fromisoformat(anchor_text))
                 mistake_items = self.store.list()
-                self.planner.ensure_week_copy(today, {item.id for item in mistake_items})
+                valid_ids = {item.id for item in mistake_items}
+                self.planner.prune_mistake_links(valid_ids)
+                self.planner.ensure_week_copy(today, valid_ids)
                 courses = self.planner.courses()
                 plans = self.planner.plans(start)
                 settings = self.planner.settings()
@@ -181,7 +183,7 @@ class AppHandler(BaseHTTPRequestHandler):
             if path == "/api/plans":
                 data = self._read_json()
                 self._validate_mistake_ids(data)
-                item = self.planner.create_plan(data)
+                item = self.planner.create_plan(data, now=datetime.now())
                 self._json(201, {"item": item})
                 return
             if path == "/api/planner/generate":
@@ -189,21 +191,30 @@ class AppHandler(BaseHTTPRequestHandler):
                 subjects = data.get("subjects", [])
                 if not isinstance(subjects, list) or not all(isinstance(item, str) and item.strip() for item in subjects):
                     raise ValueError("科目列表格式无效")
+                start_text = data.get("week_start", date.today().isoformat())
+                if not isinstance(start_text, str):
+                    raise ValueError("周起始日期格式无效")
+                start = week_start(date.fromisoformat(start_text))
+                today = date.today()
+                if week_dates(start)[-1] < today:
+                    raise ValueError("过去周仅用于查看，不能重新生成")
                 subject_minutes = self.planner.update_subject_minutes(
                     data.get("subject_minutes", self.planner.subject_minutes())
                 )
                 subject_blocks = self.planner.update_subject_blocks(
                     data.get("subject_blocks", self.planner.subject_blocks())
                 )
-                start_text = data.get("week_start", date.today().isoformat())
-                if not isinstance(start_text, str):
-                    raise ValueError("周起始日期格式无效")
-                start = week_start(date.fromisoformat(start_text))
                 dates = {day.isoformat() for day in week_dates(start)}
                 existing_plans = [
                     plan for plan in self.planner.plans()
                     if plan["date"] not in dates or plan["source"] != "auto" or plan["adjusted"]
+                    or date.fromisoformat(plan["date"]) < today
                 ]
+                existing_subjects = {
+                    plan.get("course") for plan in existing_plans
+                    if plan["date"] in dates and plan.get("course")
+                }
+                requested_subjects = list(dict.fromkeys(subjects))
                 generated = generate_weekly_plans(
                     self.planner.courses(),
                     existing_plans,
@@ -214,8 +225,23 @@ class AppHandler(BaseHTTPRequestHandler):
                     subject_minutes=subject_minutes,
                     subject_blocks=subject_blocks,
                 )
-                items = self.planner.replace_generated_plans(generated, start)
-                self._json(201, {"items": items, "count": len(items)})
+                items = self.planner.replace_generated_plans(
+                    generated, start, preserve_before=today,
+                )
+                generated_subjects = {plan["course"] for plan in generated}
+                skipped_subjects = [
+                    subject for subject in requested_subjects if subject in existing_subjects
+                ]
+                unscheduled_subjects = [
+                    subject for subject in requested_subjects
+                    if subject not in existing_subjects and subject not in generated_subjects
+                ]
+                self._json(201, {
+                    "items": items,
+                    "count": len(items),
+                    "skipped_subjects": skipped_subjects,
+                    "unscheduled_subjects": unscheduled_subjects,
+                })
                 return
             self._json(404, {"error": "接口不存在"})
         except Exception as exc:
@@ -246,7 +272,7 @@ class AppHandler(BaseHTTPRequestHandler):
             plan_match = re.fullmatch(r"/api/plans/(\d+)", path)
             if plan_match:
                 self._validate_mistake_ids(data)
-                item = self.planner.update_plan(int(plan_match.group(1)), data)
+                item = self.planner.update_plan(int(plan_match.group(1)), data, now=datetime.now())
                 self._json(200, {"item": item})
                 return
             self._json(404, {"error": "接口不存在"})
@@ -260,6 +286,7 @@ class AppHandler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/api/mistakes/(\d+)", path)
             if match:
                 self.store.delete(int(match.group(1)))
+                self.planner.prune_mistake_links({item.id for item in self.store.list()})
                 self._json(200, {"ok": True})
                 return
             match = re.fullmatch(r"/api/(courses|plans)/(\d+)", path)

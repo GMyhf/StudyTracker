@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .scheduler import week_dates, week_start
@@ -96,6 +96,17 @@ class PlannerStore:
         data["copied_weeks"].append(current_key)
         self._save(data)
         return copied
+
+    def prune_mistake_links(self, valid_mistake_ids: set[int]) -> int:
+        data = self._load()
+        removed = 0
+        for plan in data["plans"]:
+            kept = [item for item in plan.get("mistake_ids", []) if item in valid_mistake_ids]
+            removed += len(plan.get("mistake_ids", [])) - len(kept)
+            plan["mistake_ids"] = kept
+        if removed:
+            self._save(data)
+        return removed
 
     def settings(self) -> dict:
         return self._load()["settings"]
@@ -245,12 +256,21 @@ class PlannerStore:
         self._save(data)
         return settings
 
-    def replace_generated_plans(self, plans: list[dict], start_day: date) -> list[dict]:
+    def replace_generated_plans(
+        self,
+        plans: list[dict],
+        start_day: date,
+        preserve_before: date | None = None,
+    ) -> list[dict]:
         data = self._load()
         dates = {day.isoformat() for day in week_dates(start_day)}
         kept = [
             plan for plan in data["plans"]
             if plan["date"] not in dates or plan["source"] != "auto" or plan["adjusted"]
+            or (
+                preserve_before is not None
+                and date.fromisoformat(plan["date"]) < preserve_before
+            )
         ]
         next_id = max((plan["id"] for plan in data["plans"]), default=0) + 1
         added = []
@@ -263,7 +283,13 @@ class PlannerStore:
         self._save(data)
         return added
 
-    def _plan_for_save(self, data: dict, record: dict, existing: dict | None = None) -> dict:
+    def _plan_for_save(
+        self,
+        data: dict,
+        record: dict,
+        existing: dict | None = None,
+        now: datetime | None = None,
+    ) -> dict:
         updated = dict(existing or {})
         for field in ("date", "start", "end", "course", "problem", "mistake_ids"):
             if field in record:
@@ -283,6 +309,10 @@ class PlannerStore:
         start, end = time_to_minutes(updated["start"]), time_to_minutes(updated["end"])
         if start >= end:
             raise ValueError("任务开始时间必须早于结束时间")
+        if now:
+            current_minutes = now.hour * 60 + now.minute
+            if day < now.date() or (day == now.date() and start < current_minutes):
+                raise ValueError("任务不能安排在过去时段")
         settings = data["settings"]
         if start < time_to_minutes(settings["day_start"]) or end > time_to_minutes(settings["day_end"]):
             raise ValueError("任务应在每日学习窗口内")
@@ -311,21 +341,26 @@ class PlannerStore:
         updated["adjusted"] = True
         return updated
 
-    def create_plan(self, record: dict) -> dict:
+    def create_plan(self, record: dict, now: datetime | None = None) -> dict:
         data = self._load()
-        item = self._plan_for_save(data, record)
+        item = self._plan_for_save(data, record, now=now)
         item["id"] = max((plan["id"] for plan in data["plans"]), default=0) + 1
         item["source"] = "manual"
         data["plans"].append(item)
         self._save(data)
         return item
 
-    def update_plan(self, plan_id: int, record: dict) -> dict:
+    def update_plan(
+        self,
+        plan_id: int,
+        record: dict,
+        now: datetime | None = None,
+    ) -> dict:
         data = self._load()
         for index, existing in enumerate(data["plans"]):
             if existing["id"] != plan_id:
                 continue
-            updated = self._plan_for_save(data, record, existing)
+            updated = self._plan_for_save(data, record, existing, now)
             updated["id"] = plan_id
             data["plans"][index] = updated
             self._save(data)

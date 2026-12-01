@@ -752,7 +752,13 @@ $("#generate-plans").addEventListener("click", async () => {
       subject_blocks: subjectBlocks,
       week_start: dateText(visibleWeekStart),
     }));
-    showToast(data.count ? `已生成 ${data.count} 项复习安排` : "当前没有足够的空闲时间");
+    const skipped = data.skipped_subjects || [];
+    const unscheduled = data.unscheduled_subjects || [];
+    const messages = [];
+    if (data.count) messages.push(`已生成 ${data.count} 项复习安排`);
+    if (skipped.length) messages.push(`${skipped.join("、")}本周已有任务，未重复生成`);
+    if (unscheduled.length) messages.push(`${unscheduled.join("、")}因空闲时间不足未生成`);
+    showToast(messages.length ? messages.join("；") : "未生成新的复习安排");
     await loadPlanner();
   } catch (error) {
     showToast(error.message);

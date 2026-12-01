@@ -23,8 +23,8 @@ class SchedulingTests(unittest.TestCase):
             subject_minutes={"数学分析": 60, "几何": 30},
         )
         self.assertEqual([plan["course"] for plan in plans], ["数学分析", "几何"])
-        self.assertEqual([(plan["start"], plan["end"]) for plan in plans], [
-            ("08:00", "09:00"), ("09:10", "09:40"),
+        self.assertEqual([(plan["date"], plan["start"], plan["end"]) for plan in plans], [
+            ("2026-11-30", "08:00", "09:00"), ("2026-12-01", "08:00", "08:30"),
         ])
         self.assertTrue(all(plan["mistake_ids"] == [] for plan in plans))
 
@@ -39,6 +39,40 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(sum(
             int(plan["end"][3:]) - int(plan["start"][3:]) for plan in plans
         ), 60)
+
+    def test_four_subjects_are_spread_across_four_days(self):
+        subjects = ["数学分析", "几何", "代数", "程序设计"]
+        plans = generate_weekly_plans(
+            [], [], self.settings, subjects, date(2026, 11, 30),
+            subject_minutes={subject: 30 for subject in subjects},
+        )
+        self.assertEqual([plan["date"] for plan in plans], [
+            "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03",
+        ])
+
+    def test_blocks_prefer_separate_intervals_and_leave_course_buffer(self):
+        plans = generate_weekly_plans(
+            self.courses, [], self.settings, ["数学分析"], date(2026, 11, 30),
+            subject_minutes={"数学分析": 60}, subject_blocks={"数学分析": 2},
+        )
+        self.assertEqual([(plan["start"], plan["end"]) for plan in plans], [
+            ("08:00", "08:30"), ("12:10", "12:40"),
+        ])
+
+    def test_split_parts_can_be_reordered_to_fit_fragmented_intervals(self):
+        settings = dict(self.settings, day_start="08:00", day_end="09:00", break_minutes=0)
+        courses = [
+            {"id": 1, "name": "占用", "weekday": 1, "start": "08:16", "end": "08:20"},
+            {"id": 2, "name": "占用", "weekday": 1, "start": "08:37", "end": "08:40"},
+            {"id": 3, "name": "占用", "weekday": 1, "start": "08:57", "end": "09:00"},
+        ]
+        plans = generate_weekly_plans(
+            courses, [], settings, ["数学分析"], date(2026, 11, 30),
+            subject_minutes={"数学分析": 50}, subject_blocks={"数学分析": 3},
+        )
+        self.assertEqual([(plan["start"], plan["end"]) for plan in plans], [
+            ("08:00", "08:16"), ("08:20", "08:37"), ("08:40", "08:57"),
+        ])
 
     def test_split_rejects_blocks_below_ten_minutes(self):
         with self.assertRaises(ValueError):
