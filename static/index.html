@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数学错题本</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner">
+      <div>
+        <p class="eyebrow">MATH REVIEW</p>
+        <h1>数学错题本</h1>
+        <p class="subtitle">识别题目，记录错因，按计划重新作答。</p>
+      </div>
+      <p id="summary" class="summary" aria-live="polite">正在读取数据…</p>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs" aria-label="主要功能">
+      <button class="tab active" data-view="library" aria-selected="true">错题库</button>
+      <button class="tab" data-view="planner" aria-selected="false">每周时间表</button>
+      <button class="tab" data-view="add" aria-selected="false">录入错题</button>
+    </nav>
+
+    <section id="view-library" class="view">
+      <div class="section-heading">
+        <div>
+          <h2>错题库</h2>
+          <p>按题目、课程、知识点或错误原因检索。</p>
+        </div>
+      </div>
+      <form id="search-form" class="search-bar">
+        <input id="search-input" type="search" placeholder="例如：特征值" aria-label="检索错题">
+        <select id="library-subject" aria-label="按科目筛选">
+          <option value="">全部科目</option>
+        </select>
+        <button class="button secondary" type="submit">搜索</button>
+      </form>
+      <div id="library-list" class="card-list" aria-live="polite"></div>
+    </section>
+
+    <section id="view-add" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>录入错题</h2>
+          <p>识别整份图片或 PDF，拆分后自主选择；也可以直接录入单题。</p>
+        </div>
+      </div>
+
+      <div id="mistake-tag-panel" class="panel tag-panel" hidden>
+        <h3>错题课程标签</h3>
+        <p class="form-note">点击标签，将后续录入的错题归入对应课程。</p>
+        <div id="mistake-course-tags" class="tag-list"></div>
+      </div>
+
+      <div class="editor-layout">
+        <div class="panel upload-panel">
+          <h3>文件识别 <span class="optional">可选</span></h3>
+          <label class="file-picker" for="file-input">
+            <span id="file-label">选择题目图片或 PDF</span>
+            <small>PNG、JPEG、WebP 或 PDF，不超过 20 MB</small>
+          </label>
+          <input id="file-input" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" aria-label="题目文件">
+          <img id="image-preview" class="image-preview" alt="待识别题目预览" hidden>
+          <button id="ocr-button" class="button secondary full-width" type="button" disabled>识别并拆分题目</button>
+          <p id="ocr-status" class="status" role="status">支持一页多题和多页 PDF；PDF 最多处理前 20 页。</p>
+        </div>
+
+        <form id="add-form" class="panel form-panel">
+          <h3>单题录入</h3>
+          <label for="problem">题目内容 <span class="required">必填</span></label>
+          <textarea id="problem" rows="7" required placeholder="直接输入一道题目；整份文件识别请使用左侧"></textarea>
+
+          <div class="field-row">
+            <div>
+              <label for="course">课程</label>
+              <input id="course" type="text" list="subject-options" placeholder="例如：线性代数">
+            </div>
+            <div>
+              <label for="knowledge-point">知识点</label>
+              <input id="knowledge-point" type="text" placeholder="例如：特征值">
+            </div>
+          </div>
+
+          <label for="error-reason">错误原因</label>
+          <input id="error-reason" type="text" placeholder="例如：概念不清、计算失误、方法不会">
+
+          <button class="button primary" type="submit">保存错题</button>
+          <p class="form-note">保存后可在“每周时间表”中新增任务并关联这道错题。</p>
+        </form>
+
+        <form id="batch-form" class="panel form-panel" hidden>
+          <div class="picker-heading">
+            <div>
+              <h3>选择要添加的错题</h3>
+              <p id="selected-count" class="meta">已选 0 段</p>
+            </div>
+            <button id="back-single" class="button secondary" type="button">返回单题录入</button>
+          </div>
+          <p id="recognition-warnings" class="warning" role="status" hidden></p>
+          <div class="picker-tools">
+            <button id="select-all" class="button secondary" type="button">全选</button>
+            <button id="select-none" class="button secondary" type="button">全不选</button>
+            <button id="add-question-card" class="button secondary" type="button">新增空白卡片</button>
+          </div>
+          <div id="question-list" class="question-list"></div>
+
+          <h3>统一信息</h3>
+          <p class="form-note">以下信息会应用到本次选中的所有题目。</p>
+          <div class="field-row">
+            <div>
+              <label for="batch-course">课程</label>
+              <input id="batch-course" type="text" list="subject-options" placeholder="例如：线性代数">
+            </div>
+            <div>
+              <label for="batch-knowledge-point">知识点</label>
+              <input id="batch-knowledge-point" type="text" placeholder="例如：特征值">
+            </div>
+          </div>
+          <label for="batch-error-reason">错误原因</label>
+          <input id="batch-error-reason" type="text" placeholder="例如：计算失误">
+          <button class="button primary" type="submit">将选中题目加入错题库</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="view-planner" class="view" hidden>
+      <div class="section-heading">
+        <div>
+          <h2>每周课表与任务</h2>
+          <p>课程作为固定周模板；复习任务按周安排，新一周首次打开时自动复制上周任务。</p>
+        </div>
+      </div>
+
+      <div class="planner-grid">
+        <div class="panel">
+          <h3>导入课表</h3>
+          <p class="form-note">支持标准网格课表图片和 .xlsx；导入后请逐门核对。时间框聚焦后可用滚轮按 1 分钟调整，空格可设为“休息”。</p>
+          <label class="file-picker" for="timetable-file-input">
+            <span id="timetable-file-label">选择课表图片或 Excel</span>
+            <small>PNG、JPEG、WebP 或 .xlsx，不超过 20 MB</small>
+          </label>
+          <input id="timetable-file-input" class="visually-hidden" type="file" accept="image/png,image/jpeg,image/webp,.xlsx" aria-label="课表文件">
+          <button id="timetable-import-button" class="button secondary full-width" type="button" disabled>识别课表</button>
+          <p id="timetable-status" class="status" role="status">也可以直接在右侧手动添加课程。</p>
+          <p id="timetable-warnings" class="warning" role="status" hidden></p>
+          <form id="course-draft-form" hidden>
+            <div class="picker-tools">
+              <button id="add-period-row" class="button secondary" type="button">新增节次</button>
+            </div>
+            <div class="timetable-grid-wrapper">
+              <table id="timetable-grid">
+                <thead>
+                  <tr><th>上课时间</th><th>节数</th><th>星期一</th><th>星期二</th><th>星期三</th><th>星期四</th><th>星期五</th><th>星期六</th><th>星期日</th></tr>
+                </thead>
+                <tbody id="timetable-grid-body"></tbody>
+              </table>
+            </div>
+            <button class="button primary" type="submit">生成课表</button>
+          </form>
+          <div id="generated-course-actions" class="generated-actions" hidden>
+            <p>课表已生成。请勾选需要整理错题的课程，再生成标签。</p>
+            <button id="save-course-tags" class="button primary" type="button">生成错题课程标签</button>
+          </div>
+        </div>
+
+        <form id="course-form" class="panel">
+          <h3>手动添加课程</h3>
+          <label for="course-name">课程名称</label>
+          <input id="course-name" type="text" list="subject-options" required placeholder="例如：数学分析">
+          <p class="form-note">名称填写“休息”时，该时段只占用时间，不参与错题分类。</p>
+          <label for="course-weekday">星期</label>
+          <select id="course-weekday">
+            <option value="1">星期一</option><option value="2">星期二</option>
+            <option value="3">星期三</option><option value="4">星期四</option>
+            <option value="5">星期五</option><option value="6">星期六</option>
+            <option value="7">星期日</option>
+          </select>
+          <div class="field-row">
+            <div><label for="course-start">开始时间</label><input id="course-start" type="time" required></div>
+            <div><label for="course-end">结束时间</label><input id="course-end" type="time" required></div>
+          </div>
+          <button class="button primary" type="submit">添加课程</button>
+        </form>
+
+        <form id="settings-form" class="panel">
+          <h3>排程设置</h3>
+          <div class="field-row">
+            <div><label for="setting-day-start">每日开始</label><input id="setting-day-start" type="time" required></div>
+            <div><label for="setting-day-end">每日结束</label><input id="setting-day-end" type="time" required></div>
+          </div>
+          <div class="field-row">
+            <div><label for="setting-session">单次复习（分钟）</label><input id="setting-session" type="number" min="10" max="180" required></div>
+            <div><label for="setting-break">复习间隔（分钟）</label><input id="setting-break" type="number" min="0" max="60" required></div>
+          </div>
+          <button class="button secondary" type="submit">保存排程设置</button>
+        </form>
+      </div>
+
+      <div class="panel planner-panel">
+        <h3>我的周课表</h3>
+        <div id="course-list" class="compact-list"></div>
+      </div>
+
+      <div class="panel planner-panel">
+        <h3>选择本次安排的科目</h3>
+        <p class="form-note">为每科设置总复习分钟数和拆分块数（1–6 块）；各块尽量排在同一天，块间使用复习间隔。当天已有同科课程时，总时长先减少 25%（每块至少 10 分钟）。</p>
+        <p class="form-note">错题录入时的“课程”与这里的科目对应。</p>
+        <div id="planner-subjects" class="subject-checks"></div>
+        <div class="card-actions">
+          <button id="planner-select-all" class="button secondary" type="button">全选</button>
+          <button id="planner-select-none" class="button secondary" type="button">全不选</button>
+          <button id="generate-plans" class="button primary" type="button">生成这一周复习安排</button>
+        </div>
+      </div>
+
+      <div class="panel planner-panel">
+        <h3>本周空闲时间</h3>
+        <p class="form-note">已扣除上课、休息和现有任务。</p>
+        <div id="free-slot-list" class="compact-list"></div>
+      </div>
+
+      <div class="panel planner-panel">
+        <div class="week-heading">
+          <div>
+            <h3>每周可视化时间表</h3>
+            <p id="week-label" class="meta"></p>
+          </div>
+          <div class="picker-tools week-controls">
+            <button id="week-previous" class="button secondary" type="button">上一周</button>
+            <button id="week-current" class="button secondary" type="button">本周</button>
+            <button id="week-next" class="button secondary" type="button">下一周</button>
+            <button id="add-week-task" class="button primary" type="button">新增任务</button>
+          </div>
+        </div>
+        <p class="form-note">灰色为课程，蓝色为休息，绿色为复习任务。点击任务可调整时段、修改内容或关联错题。</p>
+        <div class="week-grid-wrapper">
+          <table id="week-grid">
+            <thead><tr id="week-grid-header"><th>时间</th></tr></thead>
+            <tbody id="week-grid-body"></tbody>
+          </table>
+        </div>
+        <p id="week-status" class="status" role="status"></p>
+
+        <form id="task-editor" class="task-editor" hidden>
+          <h3 id="task-editor-title">新增每周任务</h3>
+          <div class="field-row">
+            <div><label for="task-date">日期</label><input id="task-date" type="date" required></div>
+            <div><label for="task-course">科目</label><input id="task-course" type="text" list="subject-options" placeholder="例如：数学分析"></div>
+          </div>
+          <div class="field-row">
+            <div><label for="task-start">开始时间</label><input id="task-start" type="time" required></div>
+            <div><label for="task-end">结束时间</label><input id="task-end" type="time" required></div>
+          </div>
+          <label for="task-problem">任务内容</label>
+          <textarea id="task-problem" rows="3" required placeholder="例如：复习错题、整理笔记或自主练习"></textarea>
+          <label>关联错题 <span class="optional">可选，可多选</span></label>
+          <p class="form-note">勾选后可将所有已选题目导出为一个 Markdown 文件。</p>
+          <div id="task-mistake-list" class="task-mistake-list"></div>
+          <div class="card-actions">
+            <button class="button primary" type="submit">保存任务</button>
+            <button id="export-task-mistakes" class="button secondary" type="button">导出选中题目 Markdown</button>
+            <button id="delete-week-task" class="button danger" type="button">删除任务</button>
+            <button id="cancel-task-edit" class="button secondary" type="button">取消</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <datalist id="subject-options"></datalist>
+  <footer>数据仅保存在本机 JSON 文件中，不会上传题目文件。</footer>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/app.js"></script>
+  <script src="/planner.js"></script>
+</body>
+</html>
