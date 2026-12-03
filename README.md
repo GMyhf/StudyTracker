@@ -140,11 +140,14 @@ python3 -m venv .venv
 .venv/bin/python run.py
 ```
 
-终端显示以下地址后，用本机浏览器打开：
+启动成功时终端显示：
 
 ```text
-http://127.0.0.1:8000
+错题计划助手已启动：http://127.0.0.1:8000
+按 Ctrl+C 停止程序
 ```
+
+随后用本机浏览器打开 `http://127.0.0.1:8000`。
 
 如果 8000 端口已被占用：
 
@@ -167,6 +170,40 @@ http://127.0.0.1:8000
 | `examples/timetable.xlsx` | Excel 课表 | 读取与图片示例对应的课程 |
 
 识别结果只是草稿，不应跳过人工核对直接视为正确答案。
+
+### 可直接运行的命令行示例
+
+以下命令均在项目根目录执行，并使用 Windows 虚拟环境；macOS / Linux 请将 `.venv\Scripts\python.exe` 换成 `.venv/bin/python`，Git Bash 可写成 `.venv/Scripts/python.exe`。PowerShell 可先执行 `$env:PYTHONIOENCODING = "utf-8"`，避免中文输出乱码。
+
+**示例一：识别并拆分一页多题图片**
+
+```powershell
+.venv\Scripts\python.exe -c "from pathlib import Path; from src.ocr import recognize_document; result = recognize_document(Path('examples/multi_questions.png').read_bytes(), 'image/png'); print('题目段数：', len(result['questions'])); print('\n---\n'.join(result['questions']))"
+```
+
+正常结果先显示 `题目段数： 3`，随后打印三段题目文字；文字仍应人工核对。
+
+**示例二：读取 Excel 课表**
+
+```powershell
+.venv\Scripts\python.exe -c "from pathlib import Path; from src.timetable import parse_excel; courses, warnings = parse_excel(Path('examples/timetable.xlsx').read_bytes()); print('课程数：', len(courses)); [print(course) for course in courses]"
+```
+
+正常结果先显示 `课程数： 4`，随后逐行打印课程字典，包括课程名、星期和起止时间。
+
+**示例三：启动后检查服务**
+
+保持 `run.py` 正在运行，另开一个终端，在项目根目录执行：
+
+```powershell
+.venv\Scripts\python.exe -c "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8000/api/health').read().decode('utf-8'))"
+```
+
+预期输出：
+
+```json
+{"ok": true}
+```
 
 ### 注册、登录与切换用户
 
@@ -237,12 +274,14 @@ data/users/<用户编号>/planner.json
 Windows：
 
 ```powershell
+.venv\Scripts\python.exe -m pip check
 .venv\Scripts\python.exe -m unittest discover -v
 ```
 
 macOS / Linux：
 
 ```bash
+.venv/bin/python -m pip check
 .venv/bin/python -m unittest discover -v
 ```
 
@@ -259,6 +298,7 @@ macOS / Linux：
 
 ### 代表性实际验证记录
 
+- **新目录从零复现（2026-12-03）：** 在仅含 Git 跟踪文件的新目录中重新创建 Windows Python 3.14.7 虚拟环境，按 `requirements.txt` 完整安装依赖；`pip check` 无依赖冲突，71 个单元测试全部通过。5 个仓库示例实际得到单题图片 1 段、多题图片 3 段、多题 PDF 3 段、图片课表 4 门和 Excel 课表 4 门；首次启动后健康检查和主页面返回 HTTP 200，首次注册返回 201，空错题库与空周计划接口正常，退出后会话清除。验证产生的临时账号数据已清理；
 - **任务设置改进：** 真实接口验证同科 3 个时间块分布到 3 个不同日期，自动任务和空闲区间均不覆盖午间 12:00–13:30；清空指定周后任务为 0，固定课程和其他周任务仍保留。浏览器实际点击清空按钮后核对任务清空、课程保留和午间区间显示；自动化工具未返回确认框文本，因此不声称已读取弹窗内容；
 - **PR 反馈修复：** 通过隔离 HTTP 接口复现并验证删除最新错题后编号复用不再造成任务错连；手动过去日期和当天过去时段返回 HTTP 400；过去周拒绝重新生成，当前周历史自动任务在空结果和部分重生成后均保留；已有科目的重复生成返回跳过信息，四科任务实际分布在四天。浏览器实际点击生成按钮核对了已有任务提示，页面中的课表支持和排程说明也已同步；
 - **深色课表识别：** 用户提供的长截图实际识别出 16 门课程，漏识别的星期列、单行起止时间、跨两节和三节课程均通过断言；原有标准网格示例仍识别出 4 门课程；隔离账号通过真实 HTTP 注册和导入接口验证成功。本轮未进行页面点击自动化验证；
